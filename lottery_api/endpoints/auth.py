@@ -6,7 +6,8 @@ from lottery_api.lib.response import ExceptionResponse, SingleResponse, to_json_
 from lottery_api.schema.auth import (
     RegisterRequest, RegisterResponse,
     LoginRequest, LoginResponse,
-    MeResponse
+    MeResponse,
+    UserListResponse, UpdateUserStatusRequest, UpdateUserStatusResponse
 )
 from lottery_api.data_access_object.db import get_db_connection
 from lottery_api.business_model.auth_business import AuthBusiness
@@ -36,4 +37,29 @@ async def get_current_user_info(
 ):
     """Get information about the currently logged-in user"""
     result = await AuthBusiness.get_current_user_info(conn, auth)
+    return to_json_response(SingleResponse(result=result))
+
+
+# Admin-only endpoints for user management
+@router.get("/admin/users", response_model=SingleResponse[UserListResponse])
+async def get_all_users(
+        limit: int = 100,
+        offset: int = 0,
+        auth: Auth = depend_auth(),
+        conn=Depends(get_db_connection)
+):
+    """Get all users (admin only)"""
+    result = await AuthBusiness.get_all_users(conn, auth, limit, offset)
+    return to_json_response(SingleResponse(result=result))
+
+
+@router.put("/admin/users/{user_id}/status", response_model=SingleResponse[UpdateUserStatusResponse])
+async def update_user_status(
+        user_id: str,
+        request: UpdateUserStatusRequest,
+        auth: Auth = depend_auth(),
+        conn=Depends(get_db_connection)
+):
+    """Enable or disable a user account (admin only)"""
+    result = await AuthBusiness.update_user_enabled_status(conn, auth, user_id, request.enabled)
     return to_json_response(SingleResponse(result=result))

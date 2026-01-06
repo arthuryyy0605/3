@@ -1,3 +1,4 @@
+import os
 from asyncpg import IntegrityConstraintViolationError, ForeignKeyViolationError
 from fastapi import FastAPI
 from lottery_api.lib.base_exception import UniqueViolationException, ParameterViolationException, \
@@ -8,8 +9,29 @@ from starlette.middleware.cors import CORSMiddleware
 from lottery_api.endpoints import register_routers
 
 logger = get_prefix_logger_adapter(__name__)
-app = FastAPI(title="Lottery Backend API", version="1.0.0", openapi_url="/api/spec/swagger.json",
-              docs_url="/api/spec/doc")
+
+# Security: Disable API documentation in production
+# Set ENABLE_API_DOCS=true in development environment to enable docs
+enable_docs = os.getenv("ENABLE_API_DOCS", "false").lower() == "true"
+
+if enable_docs:
+    logger.info("API documentation is ENABLED - suitable for development only")
+    app = FastAPI(
+        title="Lottery Backend API", 
+        version="1.0.0", 
+        openapi_url="/api/spec/swagger.json",
+        docs_url="/api/spec/doc",
+        redoc_url="/api/spec/redoc"
+    )
+else:
+    logger.info("API documentation is DISABLED - production security mode")
+    app = FastAPI(
+        title="Lottery Backend API", 
+        version="1.0.0", 
+        openapi_url=None,
+        docs_url=None, 
+        redoc_url=None
+    )
 app.add_middleware(CORSMiddleware,
                    allow_origins='*',
                    allow_credentials=True,

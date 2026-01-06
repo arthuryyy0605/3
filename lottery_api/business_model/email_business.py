@@ -185,43 +185,37 @@ class EmailBusiness:
             html_template: str = None
     ) -> Optional[SendEmailResponse]:
         """Send notification emails to lottery winners with template variable substitution"""
-        # Get winners for the event
-        winners = await LotteryBusiness.get_winners(conn, event_id)
+        # Get winners with full data (not masked) for email generation
+        from lottery_api.data_access_object.lottery_dao import LotteryDAO
+        winners_flat = await LotteryDAO.get_winners_for_export(conn, event_id)
 
-        if not winners:
+        if not winners_flat:
             raise ParameterViolationException("此抽獎活動沒有中獎者")
 
         # Get event details
         event = await LotteryBusiness.get_lottery_event(conn, event_id)
 
-        # Collect recipients using Oracle email data
+        # Collect recipients using email from database (Oracle or final_teaching data)
         recipients = []
-        for prize_group in winners:
-            for winner in prize_group["winners"]:
-                # Use email from Oracle data (already stored in meta)
-                email = winner.get("email")
-                
-                # If no Oracle email, fallback to generated email
-                if not email and winner.get("student_id"):
-                    email = EmailGenerator.generate_email_from_student_id(winner["student_id"])
-                    logger.info(f"Generated fallback email for student {winner['student_id']}: {email}")
-                
-                # Add to recipients if we have a valid email
-                if email:
-                    # Use Oracle name (Chinese name preferred, then English name, then original name)
-                    display_name = winner.get('chinese_name', '') or winner.get('english_name', '') or winner.get("name", "")
-                    recipients.append(EmailRecipient(
-                        email=email,
-                        name=display_name
-                    ))
-                    # Update winner data with email for template use
-                    winner["email"] = email
-                    winner["display_name"] = display_name
-                else:
-                    logger.warning(f"無法為學號 {winner.get('student_id', 'N/A')} 獲取有效的 email 地址")
+        for winner in winners_flat:
+            # Get email directly from database (already in winner data from get_winners_for_export)
+            email = winner.get("email")
+            
+            # Add to recipients if we have a valid email
+            if email and email.strip():
+                # Use Oracle name (Chinese name preferred, then English name, then original name)
+                display_name = winner.get('chinese_name', '') or winner.get('english_name', '') or winner.get("name", "")
+                recipients.append(EmailRecipient(
+                    email=email,
+                    name=display_name
+                ))
+                # Update winner data with display name for template use
+                winner["display_name"] = display_name
+            else:
+                logger.warning(f"中獎者 {winner.get('name', 'N/A')} (學號: {winner.get('student_id', 'N/A')}) 沒有email地址，跳過")
 
         if not recipients:
-            raise ParameterViolationException("無法為中獎者生成有效的電子郵件地址，請檢查學號格式是否正確")
+            raise ParameterViolationException("所有中獎者都沒有有效的電子郵件地址，請檢查數據庫中是否已匯入email資料")
 
         # Default text template if not provided
         if not email_template:
@@ -318,60 +312,59 @@ class EmailBusiness:
             server = EmailBusiness._create_smtp_connection(email_config)
 
             try:
-                for prize_group in winners:
-                    prize_name = prize_group["prize_name"]
-                    for winner in prize_group["winners"]:
-                        if "email" in winner and winner["email"]:
-                            try:
-                                # Prepare template variables with Oracle data
-                                template_vars = {
-                                    'winner_name': winner.get("display_name", "同學"),
-                                    'event_name': event["name"],
-                                    'event_date': event["event_date"].strftime("%Y-%m-%d") if event.get(
-                                        "event_date") else "未指定",
-                                    'prize_name': prize_name,
-                                    'sender_name': sender_name,
-                                    'student_id': winner.get("oracle_student_id", "") or winner.get("student_id", "未提供"),
-                                    'department': winner.get("department", "未提供"),
-                                    'grade': winner.get("grade", "未提供"),
-                                    'phone': winner.get("phone", "未提供"),
-                                    'email': winner.get("email", ""),
-                                    'id_number': winner.get("id_number", "未提供"),
-                                    'address': winner.get("address", "未提供"),
-                                    'student_type': "外籍生" if winner.get('student_type') == 'Y' else "本國生" if winner.get('student_type') == 'N' else "未提供"
-                                }
+                for winner in winners_flat:
+                    prize_name = winner.get("prize_name", "未指定獎項")
+                    if "email" in winner and winner["email"]:
+                        try:
+                            # Prepare template variables with Oracle data
+                            template_vars = {
+                                'winner_name': winner.get("display_name", "同學"),
+                                'event_name': event["name"],
+                                'event_date': event["event_date"].strftime("%Y-%m-%d") if event.get(
+                                    "event_date") else "未指定",
+                                'prize_name': prize_name,
+                                'sender_name': sender_name,
+                                'student_id': winner.get("oracle_student_id", "") or winner.get("student_id", "未提供"),
+                                'department': winner.get("department", "未提供"),
+                                'grade': winner.get("grade", "未提供"),
+                                'phone': winner.get("phone", "未提供"),
+                                'email': winner.get("email", ""),
+                                'id_number': winner.get("id_number", "未提供"),
+                                'address': winner.get("address", "未提供"),
+                                'student_type': "外籍生" if winner.get('student_type') == 'Y' else "本國生" if winner.get('student_type') == 'N' else "未提供"
+                            }
 
-                                # Replace template variables using double curly braces {{variable}}
-                                personalized_body = EmailBusiness._replace_template_variables(email_template,
-                                                                                              template_vars)
-                                personalized_html = EmailBusiness._replace_template_variables(html_template,
-                                                                                              template_vars) if html_template else None
+                            # Replace template variables using double curly braces {{variable}}
+                            personalized_body = EmailBusiness._replace_template_variables(email_template,
+                                                                                          template_vars)
+                            personalized_html = EmailBusiness._replace_template_variables(html_template,
+                                                                                          template_vars) if html_template else None
 
-                                content = EmailContent(
-                                    subject=EmailBusiness._replace_template_variables(subject, template_vars),
-                                    body=personalized_body,
-                                    html_body=personalized_html
-                                )
+                            content = EmailContent(
+                                subject=EmailBusiness._replace_template_variables(subject, template_vars),
+                                body=personalized_body,
+                                html_body=personalized_html
+                            )
 
-                                recipient = EmailRecipient(
-                                    email=winner["email"],
-                                    name=winner.get("name", "")
-                                )
+                            recipient = EmailRecipient(
+                                email=winner["email"],
+                                name=winner.get("name", "")
+                            )
 
-                                message = EmailBusiness._create_email_message(
-                                    email_config.username,
-                                    sender_name,
-                                    recipient,
-                                    content
-                                )
+                            message = EmailBusiness._create_email_message(
+                                email_config.username,
+                                sender_name,
+                                recipient,
+                                content
+                            )
 
-                                server.send_message(message)
-                                sent_count += 1
-                                logger.info(f"Winner notification sent to {winner['email']}")
+                            server.send_message(message)
+                            sent_count += 1
+                            logger.info(f"Winner notification sent to {winner['email']}")
 
-                            except Exception as e:
-                                logger.error(f"Failed to send winner notification to {winner['email']}: {str(e)}")
-                                failed_recipients.append(winner["email"])
+                        except Exception as e:
+                            logger.error(f"Failed to send winner notification to {winner['email']}: {str(e)}")
+                            failed_recipients.append(winner["email"])
 
             finally:
                 server.quit()

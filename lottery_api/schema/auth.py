@@ -24,6 +24,8 @@ class RegisterResponse(BaseModel):
     email: str
     name: str
     role: str = "consumer"
+    enabled: bool = False
+    message: str
 
 
 class LoginRequest(BaseModel):
@@ -36,6 +38,7 @@ class UserInfo(BaseModel):
     email: str
     name: str
     role: str
+    enabled: bool = True
 
 
 class LoginResponse(BaseModel):
@@ -47,3 +50,29 @@ class MeResponse(UserInfo):
     phone_number: Optional[str] = None
     address: Optional[str] = None
     birthday: Optional[date] = None
+
+# Admin-only schemas for user management
+class UserListItem(BaseModel):
+    user_id: str
+    name: str
+    email: str
+    role: str
+    enabled: bool
+    created_at: str
+    updated_at: str
+
+class UserListResponse(BaseModel):
+    users: list[UserListItem]
+    limit: int
+    offset: int
+
+class UpdateUserStatusRequest(BaseModel):
+    enabled: bool
+
+class UpdateUserStatusResponse(BaseModel):
+    user_id: str
+    name: str
+    email: str
+    role: str
+    enabled: bool
+    message: str

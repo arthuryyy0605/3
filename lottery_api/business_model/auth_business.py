@@ -40,7 +40,9 @@ class AuthBusiness:
                 "user_id": str(user["user_id"]),
                 "email": user["email"],
                 "name": user["name"],
-                "role": user["role"]
+                "role": user["role"],
+                "enabled": user["enabled"],
+                "message": "Account created successfully. Please wait for administrator approval before logging in."
             }
         except UniqueViolationError:
             # This catches if there's a race condition between checking and inserting
@@ -70,6 +72,13 @@ class AuthBusiness:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Email or password is incorrect"
+            )
+
+        # Check if user account is enabled
+        if not user.get("enabled", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is not enabled. Please contact administrator for approval."
             )
 
         # Convert UUID to string before serializing to JSON
@@ -108,7 +117,70 @@ class AuthBusiness:
             "email": user["email"],
             "name": user["name"],
             "role": user["role"],
+            "enabled": user["enabled"],
             "phone_number": user["phone_number"],
             "address": user["address"],
             "birthday": user["birthday"]
+        }
+
+    @staticmethod
+    async def get_all_users(conn, auth: Auth, limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+        """Get all users (admin only)"""
+        # Check if user is admin
+        if auth.user.roles != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators can view user list"
+            )
+
+        users = await UsersDAO.get_all_users(conn, limit, offset)
+        
+        return {
+            "users": [
+                {
+                    "user_id": str(user["user_id"]),
+                    "name": user["name"],
+                    "email": user["email"],
+                    "role": user["role"],
+                    "enabled": user["enabled"],
+                    "created_at": user["created_at"],
+                    "updated_at": user["updated_at"]
+                } for user in users
+            ],
+            "limit": limit,
+            "offset": offset
+        }
+
+    @staticmethod
+    async def update_user_enabled_status(conn, auth: Auth, user_id: str, enabled: bool) -> Dict[str, Any]:
+        """Enable or disable a user account (admin only)"""
+        # Check if user is admin
+        if auth.user.roles != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators can modify user status"
+            )
+
+        # Cannot disable self
+        if auth.user.id == user_id and not enabled:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot disable your own account"
+            )
+
+        user = await UsersDAO.update_user_enabled_status(conn, user_id, enabled)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+
+        action = "enabled" if enabled else "disabled"
+        return {
+            "user_id": str(user["user_id"]),
+            "name": user["name"],
+            "email": user["email"],
+            "role": user["role"],
+            "enabled": user["enabled"],
+            "message": f"User account has been {action} successfully"
         } 
